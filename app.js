@@ -219,6 +219,9 @@ function readPhoto(image) {
     const full = [0, 0, width, height];
     const center = [width / 8, height / 8, width * 0.75, height * 0.75];
     const result = attempt(...full, 1280)
+      // Downsampling can suppress the pixel grid in photos of screens.
+      || (Math.max(width, height) > 480 && attempt(...full, 480))
+      || (Math.max(width, height) > 320 && attempt(...full, 320))
       || (Math.max(width, height) > 1280 && attempt(...full, 2560))
       || attempt(...full, 2560, { rotate: true })
       || attempt(...center, 2560)
