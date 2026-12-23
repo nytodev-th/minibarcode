@@ -138,13 +138,18 @@ async function readHistory() {
   });
 }
 
-function renderHistory() {
+function matchingHistory() {
   const query = historySearch?.value.trim().toLowerCase() ?? '';
   const source = historySource?.value ?? 'all';
-  const matches = historyEntries.filter(entry => {
+  return historyEntries.filter(entry => {
     const entrySource = entry.source === createdSource ? 'created' : 'read';
     return (source === 'all' || source === entrySource) && entry.value.toLowerCase().includes(query);
   });
+}
+
+function renderHistory() {
+  const matches = matchingHistory();
+  historyExport.disabled = !matches.length;
   const items = document.createDocumentFragment();
   for (const entry of matches) {
     const item = document.createElement('li');
@@ -180,7 +185,6 @@ function renderHistory() {
 async function refreshHistory() {
   try {
     historyEntries = await readHistory();
-    historyExport.disabled = !historyEntries.length;
     historyClear?.toggleAttribute('disabled', !historyEntries.length);
     renderHistory();
   } catch {
@@ -213,11 +217,12 @@ function csvField(value) {
 }
 
 historyExport.addEventListener('click', () => {
-  if (!historyEntries.length) return;
+  const matches = matchingHistory();
+  if (!matches.length) return;
   try {
     const rows = [
       ['ข้อมูล', 'ประเภทโค้ด', 'แหล่งที่มา', 'เวลา (UTC)'],
-      ...historyEntries.map(({ value, format, source, time }) => [value, format, source, time])
+      ...matches.map(({ value, format, source, time }) => [value, format, source, time])
     ];
     const csv = rows.map(row => row.map(csvField).join(',')).join('\r\n');
     downloadBlob(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }), 'minibarcode-history.csv');
