@@ -3,7 +3,7 @@ deploy-pages:
   stage: deploy
   script:
     - mkdir -p public
-    - cp -R index.html app.js vendor public/
+    - cp -R index.html app.js manifest.webmanifest icons vendor public/
   pages: true
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

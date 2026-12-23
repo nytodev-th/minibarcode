@@ -113,7 +113,11 @@ cameraButton.addEventListener('click', async () => {
   try {
     session.stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: { ideal: 'environment' } }
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      }
     });
     if (camera !== session) {
       session.stream.getTracks().forEach(track => track.stop());
@@ -156,6 +160,86 @@ const file = byId('file');
 const pick = byId('pick');
 const readOutput = byId('read').querySelector('.output');
 const readStatus = byId('read-status');
+const photoPreview = byId('photo-preview');
+let photoUrl;
+
+function enhancePhoto(context, width, height) {
+  const pixels = context.getImageData(0, 0, width, height);
+  const {data} = pixels;
+  const histogram = new Uint32Array(256);
+  for (let i = 0; i < data.length; i += 4) {
+    const gray = (77 * data[i] + 150 * data[i + 1] + 29 * data[i + 2]) >> 8;
+    data[i] = gray;
+    histogram[gray]++;
+  }
+  const trim = Math.floor(width * height * 0.005);
+  let low = 0;
+  let high = 255;
+  for (let sum = histogram[low]; sum <= trim; sum += histogram[++low]) {}
+  for (let sum = histogram[high]; sum <= trim; sum += histogram[--high]) {}
+  if (high - low < 8 || high - low > 235) return false;
+
+  const scale = 255 / (high - low);
+  for (let i = 0; i < data.length; i += 4) {
+    const gray = (data[i] - low) * scale;
+    data[i] = data[i + 1] = data[i + 2] = gray;
+  }
+  context.putImageData(pixels, 0, 0);
+  return true;
+}
+
+function readPhoto(image) {
+  const {naturalWidth: width, naturalHeight: height} = image;
+  const surface = document.createElement('canvas');
+  const context = surface.getContext('2d', { willReadFrequently: true });
+  // DecodeHintType.TRY_HARDER in the bundled ZXing version.
+  const reader = new ZXingBrowser.BrowserMultiFormatReader(new Map([[3, true]]));
+
+  function attempt(x, y, sourceWidth, sourceHeight, size, { rotate = false, enhance = false } = {}) {
+    const scale = Math.min(1, size / Math.max(sourceWidth, sourceHeight));
+    const scaledWidth = Math.max(1, Math.round(sourceWidth * scale));
+    const scaledHeight = Math.max(1, Math.round(sourceHeight * scale));
+    surface.width = rotate ? scaledHeight : scaledWidth;
+    surface.height = rotate ? scaledWidth : scaledHeight;
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, surface.width, surface.height);
+    context.imageSmoothingQuality = 'high';
+    if (rotate) context.setTransform(0, 1, -1, 0, scaledHeight, 0);
+    context.drawImage(image, x, y, sourceWidth, sourceHeight, 0, 0, scaledWidth, scaledHeight);
+    if (enhance && !enhancePhoto(context, surface.width, surface.height)) return null;
+    try {
+      return reader.decodeFromCanvas(surface);
+    } catch (error) {
+      if (!['NotFoundException', 'ChecksumException', 'FormatException'].includes(error.constructor.kind)) throw error;
+      return null;
+    }
+  }
+
+  try {
+    const full = [0, 0, width, height];
+    const center = [width / 8, height / 8, width * 0.75, height * 0.75];
+    const result = attempt(...full, 1280)
+      || (Math.max(width, height) > 1280 && attempt(...full, 2560))
+      || attempt(...full, 2560, { rotate: true })
+      || attempt(...center, 2560)
+      || attempt(...center, 2048, { enhance: true })
+      || attempt(...full, 2048, { enhance: true });
+    if (result || Math.max(width, height) <= 2560) return result;
+
+    // Overlap the crops so a barcode near a boundary can fit in another crop.
+    for (const y of [0, height * 0.4]) {
+      for (const x of [0, width * 0.4]) {
+        const crop = [x, y, width * 0.6, height * 0.6, 2560];
+        const result = attempt(...crop) || attempt(...crop, { rotate: true });
+        if (result) return result;
+      }
+    }
+    return null;
+  } finally {
+    surface.width = surface.height = 1;
+  }
+}
+
 pick.addEventListener('click', () => file.click());
 file.addEventListener('change', async () => {
   const image = file.files[0];
@@ -163,21 +247,31 @@ file.addEventListener('change', async () => {
   file.value = '';
   byId('filename').textContent = image.name;
   readOutput.hidden = true;
+  photoPreview.hidden = true;
+  photoPreview.removeAttribute('src');
+  if (photoUrl) URL.revokeObjectURL(photoUrl);
+  photoUrl = undefined;
   if (!window.ZXingBrowser) {
     readStatus.textContent = 'โหลดเครื่องมืออ่านรูปไม่สำเร็จ ลองเปิดหน้าเว็บใหม่';
     return;
   }
   pick.disabled = true;
   readStatus.textContent = 'กำลังอ่านรูป…';
-  const url = URL.createObjectURL(image);
+  photoUrl = URL.createObjectURL(image);
   try {
-    const reader = new ZXingBrowser.BrowserMultiFormatReader();
-    showResult(readOutput, await reader.decodeFromImageUrl(url));
-    readStatus.textContent = '';
+    photoPreview.src = photoUrl;
+    await photoPreview.decode();
+    photoPreview.hidden = false;
+    // Let the preview paint before reading the image on the main thread.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const result = readPhoto(photoPreview);
+    if (result) showResult(readOutput, result);
+    readStatus.textContent = result ? '' : 'อ่านโค้ดจากรูปนี้ไม่ได้ ลองถ่ายให้โค้ดคมชัด เห็นครบทั้งโค้ดและขอบ และเลี่ยงแสงสะท้อน';
   } catch {
-    readStatus.textContent = 'อ่านโค้ดจากรูปนี้ไม่ได้ ลองใช้ภาพที่คมชัดและเห็นโค้ดครบ';
+    readStatus.textContent = photoPreview.hidden
+      ? 'เปิดรูปนี้ไม่ได้ ลองเลือกรูป JPG หรือ PNG'
+      : 'ประมวลผลรูปไม่สำเร็จ ลองเลือกรูปอีกครั้ง';
   } finally {
-    URL.revokeObjectURL(url);
     pick.disabled = false;
   }
 });
@@ -188,10 +282,27 @@ const canvas = byId('code');
 const created = byId('created');
 const createStatus = byId('create-status');
 const formatHint = byId('format-hint');
+const createFormats = {
+  qr: { bcid: 'qrcode', title: 'QR Code' },
+  bar: {
+    bcid: 'code128',
+    title: 'Code 128',
+    invalid: /[^\x20-\x7e]/,
+    hint: 'Code 128 รองรับอักขระ ASCII ที่พิมพ์ได้'
+  },
+  code39: {
+    bcid: 'code39',
+    title: 'Code 39',
+    invalid: /[^A-Z0-9 .$\/+%\-]/,
+    hint: 'Code 39 รองรับ A–Z ตัวพิมพ์ใหญ่, 0–9, ช่องว่าง และสัญลักษณ์ - . $ / + %'
+  }
+};
 
 function refreshInput() {
   byId('length').textContent = count(value.value);
-  formatHint.hidden = format.value !== 'bar';
+  const { hint } = createFormats[format.value];
+  formatHint.textContent = hint ?? '';
+  formatHint.hidden = !hint;
   created.hidden = true;
   createStatus.textContent = '';
 }
@@ -199,11 +310,12 @@ value.addEventListener('input', refreshInput);
 format.addEventListener('change', refreshInput);
 byId('creator').addEventListener('submit', event => {
   event.preventDefault();
+  const { bcid, title, invalid, hint } = createFormats[format.value];
   const qr = format.value === 'qr';
   const input = value.value;
   created.hidden = true;
-  if (!qr && /[^\x20-\x7e]/.test(input)) {
-    createStatus.textContent = 'Code 128 ในหน้านี้รองรับอักขระ ASCII ที่พิมพ์ได้ ใช้ QR Code สำหรับภาษาไทยหรือหลายบรรทัด';
+  if (invalid?.test(input)) {
+    createStatus.textContent = hint + ' ใช้ QR Code สำหรับภาษาไทยหรือหลายบรรทัด';
     return;
   }
   if (!window.bwipjs) {
@@ -212,7 +324,7 @@ byId('creator').addEventListener('submit', event => {
   }
   try {
     bwipjs.toCanvas(canvas, {
-      bcid: qr ? 'qrcode' : 'code128',
+      bcid,
       text: input,
       scale: qr ? 5 : 3,
       paddingwidth: qr ? 4 : 10,
@@ -220,7 +332,7 @@ byId('creator').addEventListener('submit', event => {
       backgroundcolor: 'FFFFFF',
       ...(qr ? {} : { height: 18 })
     });
-    byId('preview-title').textContent = qr ? 'QR Code' : 'Code 128';
+    byId('preview-title').textContent = title;
     byId('preview-length').textContent = count(input);
     createStatus.textContent = '';
     created.hidden = false;
