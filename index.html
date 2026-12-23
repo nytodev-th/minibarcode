@@ -62,6 +62,7 @@ h2{margin:0;font-size:17px}.count{background:var(--mint);color:#103e30;border-ra
 .history-list li+li{margin-top:8px}
 .history-list .card{margin-top:0}
 .history-list .result{margin:0 0 6px}
+.history-list button{margin-top:8px}
 .form{margin-top:0}
 label{font-weight:700}
 textarea,select{display:block;width:100%;margin:6px 0 12px;padding:9px 11px;border:1px solid #b9cfc4;border-radius:9px;background:white;color:var(--ink)}
@@ -125,9 +126,12 @@ textarea{resize:vertical;min-height:80px;font-size:18px}
 </div>
 </section>
 <section id="history" role="tabpanel" aria-labelledby="tab-history" hidden>
-<h1>ประวัติการอ่านโค้ด</h1>
-<p class="intro">เก็บผลการอ่านไว้ในเบราว์เซอร์บนอุปกรณ์นี้</p>
+<h1>ประวัติโค้ด</h1>
+<p class="intro">เก็บข้อมูลที่อ่านและสร้างล่าสุดรวม 1,000 รายการในเบราว์เซอร์บนอุปกรณ์นี้</p>
+<div class="row">
 <button type="button" class="secondary" id="history-export" disabled>ส่งออก CSV</button>
+<button type="button" class="secondary" id="history-clear" disabled>ล้างประวัติ</button>
+</div>
 <div id="history-status" class="status" role="status"></div>
 <ul id="history-list" class="history-list"></ul>
 </section>
@@ -142,6 +146,6 @@ textarea{resize:vertical;min-height:80px;font-size:18px}
 </template>
 <script src="vendor/zxing-browser.min.js"></script>
 <script src="vendor/bwip-js.min.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=history-2"></script>
 </body>
 </html>

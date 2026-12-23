@@ -68,15 +68,29 @@ function showResult(target, result, source) {
 const historyList = byId('history-list');
 const historyStatus = byId('history-status');
 const historyExport = byId('history-export');
+const historyClear = byId('history-clear');
+const historyLimit = 1000;
 const historyDate = new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeStyle: 'short' });
 let historyDatabase;
 let historyEntries = [];
 
+function trimHistory(store) {
+  const keys = store.getAllKeys();
+  keys.onsuccess = () => {
+    const cutoff = keys.result.length - historyLimit - 1;
+    if (cutoff >= 0) store.delete(IDBKeyRange.upperBound(keys.result[cutoff]));
+  };
+}
+
 function openHistory() {
   historyDatabase ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open('minibarcode', 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore('history', { autoIncrement: true });
+    const request = indexedDB.open('minibarcode', 2);
+    request.onupgradeneeded = event => {
+      if (event.oldVersion === 0) {
+        request.result.createObjectStore('history', { autoIncrement: true });
+      } else {
+        trimHistory(request.transaction.objectStore('history'));
+      }
     };
     request.onsuccess = () => {
       const database = request.result;
@@ -94,15 +108,22 @@ function openHistory() {
   return historyDatabase;
 }
 
-async function saveHistory(entry) {
+async function updateHistory(update) {
   const database = await openHistory();
   await new Promise((resolve, reject) => {
     const transaction = database.transaction('history', 'readwrite');
     transaction.oncomplete = resolve;
     transaction.onabort = () => reject(transaction.error);
-    transaction.objectStore('history').add(entry);
+    update(transaction.objectStore('history'));
   });
   if (!byId('history').hidden) await refreshHistory();
+}
+
+function saveHistory(entry) {
+  return updateHistory(store => {
+    store.add(entry);
+    trimHistory(store);
+  });
 }
 
 async function readHistory() {
@@ -127,18 +148,42 @@ async function refreshHistory() {
       const details = document.createElement('div');
       details.className = 'meta';
       details.textContent = [entry.format, entry.source, historyDate.format(new Date(entry.time))].join(' · ');
-      item.append(result, details);
+      const reuse = document.createElement('button');
+      reuse.type = 'button';
+      reuse.className = 'secondary';
+      reuse.textContent = 'ใช้สร้างใหม่';
+      reuse.addEventListener('click', () => {
+        value.value = entry.value;
+        format.value = Object.keys(createFormats).find(key => createFormats[key].title === entry.format) ?? 'qr';
+        refreshInput();
+        activate(byId('tab-create'));
+        value.focus();
+      });
+      item.append(result, details, reuse);
       items.append(item);
     }
     historyList.replaceChildren(items);
     historyEntries = entries;
     historyExport.disabled = !entries.length;
+    historyClear?.toggleAttribute('disabled', !entries.length);
     historyStatus.textContent = entries.length ? '' : 'ยังไม่มีประวัติ';
   } catch {
     historyExport.disabled = true;
+    historyClear?.toggleAttribute('disabled', true);
     historyStatus.textContent = 'เปิดประวัติในเบราว์เซอร์นี้ไม่สำเร็จ';
   }
 }
+
+historyClear?.addEventListener('click', async () => {
+  if (!window.confirm('ล้างประวัติทั้งหมดบนอุปกรณ์นี้หรือไม่?')) return;
+  historyClear.disabled = true;
+  try {
+    await updateHistory(store => store.clear());
+  } catch {
+    historyClear.disabled = false;
+    historyStatus.textContent = 'ล้างประวัติไม่สำเร็จ';
+  }
+});
 
 function csvField(value) {
   // Treat scanned values that could be formulas as text in spreadsheet apps.
@@ -552,6 +597,9 @@ byId('creator').addEventListener('submit', event => {
     byId('preview-length').textContent = count(input);
     createStatus.textContent = '';
     created.hidden = false;
+    saveHistory({ value: input, format: title, source: 'สร้างโค้ด', time: new Date().toISOString() }).catch(() => {
+      createStatus.textContent = 'บันทึกลงประวัติไม่สำเร็จ';
+    });
   } catch {
     createStatus.textContent = 'สร้างโค้ดไม่ได้ ลองลดความยาวของข้อมูล';
   }
