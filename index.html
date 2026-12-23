@@ -63,6 +63,8 @@ h2{margin:0;font-size:17px}.count{background:var(--mint);color:#103e30;border-ra
 .history-list .card{margin-top:0}
 .history-list .result{margin:0 0 6px}
 .history-list button{margin-top:8px}
+.history-filters{display:grid;gap:8px 12px;grid-template-columns:minmax(0,1fr) minmax(100px,35%);margin-bottom:12px}
+.history-filters input,.history-filters select{display:block;width:100%;min-width:0;margin:4px 0 0;padding:9px 10px;border:1px solid #b9cfc4;border-radius:9px;background:white;color:var(--ink);font:inherit;font-size:16px}
 .form{margin-top:0}
 label{font-weight:700}
 textarea,select{display:block;width:100%;margin:6px 0 12px;padding:9px 11px;border:1px solid #b9cfc4;border-radius:9px;background:white;color:var(--ink)}
@@ -128,6 +130,10 @@ textarea{resize:vertical;min-height:80px;font-size:18px}
 <section id="history" role="tabpanel" aria-labelledby="tab-history" hidden>
 <h1>ประวัติโค้ด</h1>
 <p class="intro">เก็บข้อมูลที่อ่านและสร้างล่าสุดรวม 1,000 รายการในเบราว์เซอร์บนอุปกรณ์นี้</p>
+<div class="history-filters">
+<label for="history-search">ค้นหาค่าโค้ด<input id="history-search" type="search" autocapitalize="off" spellcheck="false" placeholder="พิมพ์ค่าที่ต้องการค้นหา"></label>
+<label for="history-source">แหล่งที่มา<select id="history-source"><option value="all">ทั้งหมด</option><option value="read">อ่าน</option><option value="created">สร้าง</option></select></label>
+</div>
 <div class="row">
 <button type="button" class="secondary" id="history-export" disabled>ส่งออก CSV</button>
 <button type="button" class="secondary" id="history-clear" disabled>ล้างประวัติ</button>
@@ -146,6 +152,6 @@ textarea{resize:vertical;min-height:80px;font-size:18px}
 </template>
 <script src="vendor/zxing-browser.min.js"></script>
 <script src="vendor/bwip-js.min.js"></script>
-<script src="app.js?v=history-2"></script>
+<script src="app.js?v=history-search"></script>
 </body>
 </html>

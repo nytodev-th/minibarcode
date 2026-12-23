@@ -69,6 +69,9 @@ const historyList = byId('history-list');
 const historyStatus = byId('history-status');
 const historyExport = byId('history-export');
 const historyClear = byId('history-clear');
+const historySearch = byId('history-search');
+const historySource = byId('history-source');
+const createdSource = 'สร้างโค้ด';
 const historyLimit = 1000;
 const historyDate = new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeStyle: 'short' });
 let historyDatabase;
@@ -135,44 +138,62 @@ async function readHistory() {
   });
 }
 
+function renderHistory() {
+  const query = historySearch?.value.trim().toLowerCase() ?? '';
+  const source = historySource?.value ?? 'all';
+  const matches = historyEntries.filter(entry => {
+    const entrySource = entry.source === createdSource ? 'created' : 'read';
+    return (source === 'all' || source === entrySource) && entry.value.toLowerCase().includes(query);
+  });
+  const items = document.createDocumentFragment();
+  for (const entry of matches) {
+    const item = document.createElement('li');
+    item.className = 'card';
+    const result = document.createElement('div');
+    result.className = 'result';
+    result.textContent = entry.value;
+    const details = document.createElement('div');
+    details.className = 'meta';
+    details.textContent = [entry.format, entry.source, historyDate.format(new Date(entry.time))].join(' · ');
+    const reuse = document.createElement('button');
+    reuse.type = 'button';
+    reuse.className = 'secondary';
+    reuse.textContent = 'ใช้สร้างใหม่';
+    reuse.addEventListener('click', () => {
+      value.value = entry.value;
+      format.value = Object.keys(createFormats).find(key => createFormats[key].title === entry.format) ?? 'qr';
+      refreshInput();
+      activate(byId('tab-create'));
+      value.focus();
+    });
+    item.append(result, details, reuse);
+    items.append(item);
+  }
+  historyList.replaceChildren(items);
+  if (!historyEntries.length) {
+    historyStatus.textContent = 'ยังไม่มีประวัติ';
+  } else {
+    historyStatus.textContent = matches.length ? '' : 'ไม่พบประวัติที่ตรงกับการค้นหา';
+  }
+}
+
 async function refreshHistory() {
   try {
-    const entries = await readHistory();
-    const items = document.createDocumentFragment();
-    for (const entry of entries) {
-      const item = document.createElement('li');
-      item.className = 'card';
-      const result = document.createElement('div');
-      result.className = 'result';
-      result.textContent = entry.value;
-      const details = document.createElement('div');
-      details.className = 'meta';
-      details.textContent = [entry.format, entry.source, historyDate.format(new Date(entry.time))].join(' · ');
-      const reuse = document.createElement('button');
-      reuse.type = 'button';
-      reuse.className = 'secondary';
-      reuse.textContent = 'ใช้สร้างใหม่';
-      reuse.addEventListener('click', () => {
-        value.value = entry.value;
-        format.value = Object.keys(createFormats).find(key => createFormats[key].title === entry.format) ?? 'qr';
-        refreshInput();
-        activate(byId('tab-create'));
-        value.focus();
-      });
-      item.append(result, details, reuse);
-      items.append(item);
-    }
-    historyList.replaceChildren(items);
-    historyEntries = entries;
-    historyExport.disabled = !entries.length;
-    historyClear?.toggleAttribute('disabled', !entries.length);
-    historyStatus.textContent = entries.length ? '' : 'ยังไม่มีประวัติ';
+    historyEntries = await readHistory();
+    historyExport.disabled = !historyEntries.length;
+    historyClear?.toggleAttribute('disabled', !historyEntries.length);
+    renderHistory();
   } catch {
+    historyEntries = [];
+    historyList.replaceChildren();
     historyExport.disabled = true;
     historyClear?.toggleAttribute('disabled', true);
     historyStatus.textContent = 'เปิดประวัติในเบราว์เซอร์นี้ไม่สำเร็จ';
   }
 }
+
+historySearch?.addEventListener('input', renderHistory);
+historySource?.addEventListener('change', renderHistory);
 
 historyClear?.addEventListener('click', async () => {
   if (!window.confirm('ล้างประวัติทั้งหมดบนอุปกรณ์นี้หรือไม่?')) return;
@@ -597,7 +618,7 @@ byId('creator').addEventListener('submit', event => {
     byId('preview-length').textContent = count(input);
     createStatus.textContent = '';
     created.hidden = false;
-    saveHistory({ value: input, format: title, source: 'สร้างโค้ด', time: new Date().toISOString() }).catch(() => {
+    saveHistory({ value: input, format: title, source: createdSource, time: new Date().toISOString() }).catch(() => {
       createStatus.textContent = 'บันทึกลงประวัติไม่สำเร็จ';
     });
   } catch {
