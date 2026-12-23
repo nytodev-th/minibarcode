@@ -13,11 +13,17 @@ function activate(tab) {
     item.tabIndex = selected ? 0 : -1;
     byId(item.getAttribute('aria-controls')).hidden = !selected;
   }
+  if (tab.id === 'tab-history') refreshHistory();
 }
 tabs.forEach((tab, index) => {
   tab.addEventListener('click', () => activate(tab));
   tab.addEventListener('keydown', event => {
-    const next = {ArrowLeft: (index + 2) % 3, ArrowRight: (index + 1) % 3, Home: 0, End: 2}[event.key];
+    const next = {
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      ArrowRight: (index + 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1
+    }[event.key];
     if (next === undefined) return;
     event.preventDefault();
     activate(tabs[next]);
@@ -31,12 +37,13 @@ const barcodeFormats = [
   'GS1 DataBar', 'GS1 DataBar Expanded', 'UPC-A', 'UPC-E', 'UPC/EAN Extension'
 ];
 
-function showResult(target, result) {
+function showResult(target, result, source) {
   const value = result.getText();
+  const format = barcodeFormats[result.getBarcodeFormat()] ?? 'บาร์โค้ด';
   target.replaceChildren(byId('result-template').content.cloneNode(true));
   target.querySelector('.count').textContent = count(value);
   target.querySelector('.result').textContent = value;
-  target.querySelector('.meta').textContent = barcodeFormats[result.getBarcodeFormat()] ?? 'บาร์โค้ด';
+  target.querySelector('.meta').textContent = format;
   target.querySelector('.copy').addEventListener('click', async () => {
     const status = target.querySelector('.status');
     try {
@@ -52,6 +59,114 @@ function showResult(target, result) {
     }
   });
   target.hidden = false;
+  const saveStatus = target.querySelector('.history-save-status');
+  saveHistory({ value, format, source, time: new Date().toISOString() }).catch(() => {
+    saveStatus.textContent = 'บันทึกลงประวัติไม่สำเร็จ';
+  });
+}
+
+const historyList = byId('history-list');
+const historyStatus = byId('history-status');
+const historyExport = byId('history-export');
+const historyDate = new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeStyle: 'short' });
+let historyDatabase;
+let historyEntries = [];
+
+function openHistory() {
+  historyDatabase ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open('minibarcode', 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore('history', { autoIncrement: true });
+    };
+    request.onsuccess = () => {
+      const database = request.result;
+      database.onversionchange = () => {
+        database.close();
+        historyDatabase = undefined;
+      };
+      resolve(database);
+    };
+    request.onerror = () => reject(request.error);
+  }).catch(error => {
+    historyDatabase = undefined;
+    throw error;
+  });
+  return historyDatabase;
+}
+
+async function saveHistory(entry) {
+  const database = await openHistory();
+  await new Promise((resolve, reject) => {
+    const transaction = database.transaction('history', 'readwrite');
+    transaction.oncomplete = resolve;
+    transaction.onabort = () => reject(transaction.error);
+    transaction.objectStore('history').add(entry);
+  });
+  if (!byId('history').hidden) await refreshHistory();
+}
+
+async function readHistory() {
+  const database = await openHistory();
+  return new Promise((resolve, reject) => {
+    const request = database.transaction('history').objectStore('history').getAll();
+    request.onsuccess = () => resolve(request.result.reverse());
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function refreshHistory() {
+  try {
+    const entries = await readHistory();
+    const items = document.createDocumentFragment();
+    for (const entry of entries) {
+      const item = document.createElement('li');
+      item.className = 'card';
+      const result = document.createElement('div');
+      result.className = 'result';
+      result.textContent = entry.value;
+      const details = document.createElement('div');
+      details.className = 'meta';
+      details.textContent = [entry.format, entry.source, historyDate.format(new Date(entry.time))].join(' · ');
+      item.append(result, details);
+      items.append(item);
+    }
+    historyList.replaceChildren(items);
+    historyEntries = entries;
+    historyExport.disabled = !entries.length;
+    historyStatus.textContent = entries.length ? '' : 'ยังไม่มีประวัติ';
+  } catch {
+    historyExport.disabled = true;
+    historyStatus.textContent = 'เปิดประวัติในเบราว์เซอร์นี้ไม่สำเร็จ';
+  }
+}
+
+function csvField(value) {
+  // Treat scanned values that could be formulas as text in spreadsheet apps.
+  const text = /^[\s]*[=+@\-\uFF1D\uFF0B\uFF20\uFF0D]|^[\t\r\n]/.test(value) ? "'" + value : value;
+  return '"' + text.replace(/"/g, '""') + '"';
+}
+
+historyExport.addEventListener('click', () => {
+  if (!historyEntries.length) return;
+  try {
+    const rows = [
+      ['ข้อมูล', 'ประเภทโค้ด', 'แหล่งที่มา', 'เวลา (UTC)'],
+      ...historyEntries.map(({ value, format, source, time }) => [value, format, source, time])
+    ];
+    const csv = rows.map(row => row.map(csvField).join(',')).join('\r\n');
+    downloadBlob(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }), 'minibarcode-history.csv');
+  } catch {
+    historyStatus.textContent = 'ส่งออกประวัติไม่สำเร็จ';
+  }
+});
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 const cameraButton = byId('camera-button');
@@ -115,7 +230,7 @@ function scanVideo(session) {
           nextFullScan = now + 1000;
         }
         if (result) {
-          showResult(scanOutput, result);
+          showResult(scanOutput, result, 'สแกนสด');
           stopCamera('อ่านโค้ดสำเร็จ');
           return;
         }
@@ -224,7 +339,7 @@ captureButton.addEventListener('click', async () => {
     stopCamera('กำลังอ่านรูปที่ถ่าย…');
     await afterPreviewPaint();
     const result = readPhoto(frame, area);
-    if (result) showResult(scanOutput, result);
+    if (result) showResult(scanOutput, result, 'ถ่ายจากกล้อง');
     scanStatus.textContent = result
       ? 'อ่านโค้ดจากรูปที่ถ่ายสำเร็จ'
       : 'อ่านโค้ดจากรูปที่ถ่ายไม่ได้ ลองถ่ายให้เห็นโค้ดและขอบครบ';
@@ -366,7 +481,7 @@ file.addEventListener('change', async () => {
     // Let the preview paint before reading the image on the main thread.
     await afterPreviewPaint();
     const result = readPhoto(photoPreview);
-    if (result) showResult(readOutput, result);
+    if (result) showResult(readOutput, result, 'อ่านจากรูป');
     readStatus.textContent = result ? '' : 'อ่านโค้ดจากรูปนี้ไม่ได้ ลองถ่ายให้โค้ดคมชัด เห็นครบทั้งโค้ดและขอบ และเลี่ยงแสงสะท้อน';
   } catch {
     readStatus.textContent = photoPreview.hidden
@@ -448,12 +563,7 @@ byId('download').addEventListener('click', () => {
       createStatus.textContent = 'บันทึกรูปไม่สำเร็จ';
       return;
     }
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'minibarcode.png';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadBlob(blob, 'minibarcode.png');
   }, 'image/png');
 });
 refreshInput();
