@@ -57,6 +57,7 @@ function showResult(target, result) {
 const cameraButton = byId('camera-button');
 const captureButton = byId('capture-button');
 const video = byId('video');
+const scanFrame = byId('scan').querySelector('.frame');
 const cameraLabel = byId('camera-label');
 const scanStatus = byId('scan-status');
 const scanOutput = byId('scan').querySelector('.output');
@@ -64,16 +65,74 @@ let camera;
 let opening = false;
 let readingCapture = false;
 
-function stopDecoder(session, controls = session.controls) {
-  if (!controls || session.decoderStopped) return;
-  session.decoderStopped = true;
-  Promise.resolve(controls.stop()).catch(() => {});
+function videoScanArea() {
+  const bounds = video.getBoundingClientRect();
+  const guide = scanFrame.getBoundingClientRect();
+  const { videoWidth: width, videoHeight: height } = video;
+  const fit = getComputedStyle(video).objectFit === 'cover' ? Math.max : Math.min;
+  const scale = fit(bounds.width / width, bounds.height / height);
+  const left = bounds.left + (bounds.width - width * scale) / 2;
+  const top = bounds.top + (bounds.height - height * scale) / 2;
+  const x = Math.max(0, Math.ceil((guide.left - left) / scale));
+  const y = Math.max(0, Math.ceil((guide.top - top) / scale));
+  const right = Math.min(width, Math.floor((guide.right - left) / scale));
+  const bottom = Math.min(height, Math.floor((guide.bottom - top) / scale));
+  return right > x && bottom > y ? [x, y, right - x, bottom - y] : null;
+}
+
+function decodeCanvas(reader, canvas) {
+  try {
+    return reader.decodeFromCanvas(canvas);
+  } catch (error) {
+    if (!['NotFoundException', 'ChecksumException', 'FormatException'].includes(error.constructor.kind)) throw error;
+    return null;
+  }
+}
+
+function scanVideo(session) {
+  const reader = new ZXingBrowser.BrowserMultiFormatReader();
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  let nextFullScan;
+
+  function readArea([x, y, width, height]) {
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    context.drawImage(video, x, y, width, height, 0, 0, width, height);
+    return decodeCanvas(reader, canvas);
+  }
+
+  function scan() {
+    if (camera !== session) return;
+    try {
+      if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth && video.videoHeight) {
+        const now = performance.now();
+        nextFullScan ??= now + 2000;
+        const area = videoScanArea();
+        let result = area && readArea(area);
+        if (!result && now >= nextFullScan) {
+          result = readArea([0, 0, video.videoWidth, video.videoHeight]);
+          nextFullScan = now + 1000;
+        }
+        if (result) {
+          showResult(scanOutput, result);
+          stopCamera('อ่านโค้ดสำเร็จ');
+          return;
+        }
+      }
+      session.scanTimer = setTimeout(scan, 200);
+    } catch {
+      stopCamera('อ่านภาพจากกล้องไม่สำเร็จ ลองเปิดกล้องอีกครั้ง');
+    }
+  }
+
+  scan();
 }
 
 function stopCamera(message = '') {
   const previous = camera;
   camera = undefined;
-  if (previous) stopDecoder(previous);
+  clearTimeout(previous?.scanTimer);
   previous?.stream?.getTracks().forEach(track => track.stop());
   video.srcObject = null;
   video.hidden = true;
@@ -131,22 +190,14 @@ cameraButton.addEventListener('click', async () => {
         if (camera === session) stopCamera('การเชื่อมต่อกับกล้องสิ้นสุดแล้ว');
       });
     }
-    const reader = new ZXingBrowser.BrowserMultiFormatReader();
     video.hidden = false;
     document.body.classList.add('camera-open');
+    video.srcObject = session.stream;
+    await video.play();
+    if (camera !== session) return;
     cameraLabel.textContent = 'กำลังสแกน';
     scanStatus.textContent = '';
-    session.controls = await reader.decodeFromStream(session.stream, video, (result, error, controls) => {
-      if (camera !== session) {
-        stopDecoder(session, controls);
-        return;
-      }
-      if (!result) return;
-      session.controls = controls;
-      showResult(scanOutput, result);
-      stopCamera('อ่านโค้ดสำเร็จ');
-    });
-    if (camera !== session) stopDecoder(session);
+    scanVideo(session);
   } catch (error) {
     if (camera === session) stopCamera(cameraError(error));
   } finally {
@@ -166,12 +217,13 @@ captureButton.addEventListener('click', async () => {
   readingCapture = true;
   const frame = document.createElement('canvas');
   try {
+    const area = videoScanArea();
     frame.width = width;
     frame.height = height;
     frame.getContext('2d').drawImage(video, 0, 0);
     stopCamera('กำลังอ่านรูปที่ถ่าย…');
     await afterPreviewPaint();
-    const result = readPhoto(frame);
+    const result = readPhoto(frame, area);
     if (result) showResult(scanOutput, result);
     scanStatus.textContent = result
       ? 'อ่านโค้ดจากรูปที่ถ่ายสำเร็จ'
@@ -226,7 +278,7 @@ function afterPreviewPaint() {
   return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 }
 
-function readPhoto(image) {
+function readPhoto(image, scanArea) {
   const width = image.naturalWidth ?? image.width;
   const height = image.naturalHeight ?? image.height;
   const surface = document.createElement('canvas');
@@ -256,18 +308,14 @@ function readPhoto(image) {
       }
       context.putImageData(pixels, 0, 0);
     }
-    try {
-      return reader.decodeFromCanvas(surface);
-    } catch (error) {
-      if (!['NotFoundException', 'ChecksumException', 'FormatException'].includes(error.constructor.kind)) throw error;
-      return null;
-    }
+    return decodeCanvas(reader, surface);
   }
 
   try {
     const full = [0, 0, width, height];
     const center = [width / 8, height / 8, width * 0.75, height * 0.75];
-    const result = attempt(...full, 1280)
+    const result = (scanArea && (attempt(...scanArea, 1920) || attempt(...scanArea, 480)))
+      || attempt(...full, 1280)
       // Downsampling can suppress the pixel grid in photos of screens.
       || (Math.max(width, height) > 480 && attempt(...full, 480))
       || (Math.max(width, height) > 320 && attempt(...full, 320))
