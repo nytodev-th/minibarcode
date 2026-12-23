@@ -55,12 +55,14 @@ function showResult(target, result) {
 }
 
 const cameraButton = byId('camera-button');
+const captureButton = byId('capture-button');
 const video = byId('video');
 const cameraLabel = byId('camera-label');
 const scanStatus = byId('scan-status');
 const scanOutput = byId('scan').querySelector('.output');
 let camera;
 let opening = false;
+let readingCapture = false;
 
 function stopDecoder(session, controls = session.controls) {
   if (!controls || session.decoderStopped) return;
@@ -78,7 +80,7 @@ function stopCamera(message = '') {
   document.body.classList.remove('camera-open');
   cameraLabel.textContent = 'กล้องปิดอยู่';
   cameraButton.textContent = 'เปิดกล้อง';
-  cameraButton.disabled = opening;
+  cameraButton.disabled = opening || readingCapture;
   scanStatus.textContent = message;
 }
 
@@ -149,7 +151,37 @@ cameraButton.addEventListener('click', async () => {
     if (camera === session) stopCamera(cameraError(error));
   } finally {
     opening = false;
-    cameraButton.disabled = false;
+    cameraButton.disabled = readingCapture;
+  }
+});
+
+captureButton.addEventListener('click', async () => {
+  if (!camera || readingCapture) return;
+  const { videoWidth: width, videoHeight: height } = video;
+  if (!width || !height || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+    cameraLabel.textContent = 'รอภาพจากกล้องสักครู่';
+    return;
+  }
+
+  readingCapture = true;
+  const frame = document.createElement('canvas');
+  try {
+    frame.width = width;
+    frame.height = height;
+    frame.getContext('2d').drawImage(video, 0, 0);
+    stopCamera('กำลังอ่านรูปที่ถ่าย…');
+    await afterPreviewPaint();
+    const result = readPhoto(frame);
+    if (result) showResult(scanOutput, result);
+    scanStatus.textContent = result
+      ? 'อ่านโค้ดจากรูปที่ถ่ายสำเร็จ'
+      : 'อ่านโค้ดจากรูปที่ถ่ายไม่ได้ ลองถ่ายให้เห็นโค้ดและขอบครบ';
+  } catch {
+    stopCamera('ประมวลผลรูปที่ถ่ายไม่สำเร็จ ลองเปิดกล้องอีกครั้ง');
+  } finally {
+    frame.width = frame.height = 1;
+    readingCapture = false;
+    cameraButton.disabled = opening;
   }
 });
 
@@ -190,8 +222,13 @@ function enhancePhoto(context, width, height) {
   return true;
 }
 
+function afterPreviewPaint() {
+  return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+}
+
 function readPhoto(image) {
-  const {naturalWidth: width, naturalHeight: height} = image;
+  const width = image.naturalWidth ?? image.width;
+  const height = image.naturalHeight ?? image.height;
   const surface = document.createElement('canvas');
   const context = surface.getContext('2d', { willReadFrequently: true });
   // DecodeHintType.TRY_HARDER in the bundled ZXing version.
@@ -279,7 +316,7 @@ file.addEventListener('change', async () => {
     await photoPreview.decode();
     photoPreview.hidden = false;
     // Let the preview paint before reading the image on the main thread.
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await afterPreviewPaint();
     const result = readPhoto(photoPreview);
     if (result) showResult(readOutput, result);
     readStatus.textContent = result ? '' : 'อ่านโค้ดจากรูปนี้ไม่ได้ ลองถ่ายให้โค้ดคมชัด เห็นครบทั้งโค้ดและขอบ และเลี่ยงแสงสะท้อน';
