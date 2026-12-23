@@ -75,6 +75,7 @@ function stopCamera(message = '') {
   previous?.stream?.getTracks().forEach(track => track.stop());
   video.srcObject = null;
   video.hidden = true;
+  document.body.classList.remove('camera-open');
   cameraLabel.textContent = 'กล้องปิดอยู่';
   cameraButton.textContent = 'เปิดกล้อง';
   cameraButton.disabled = opening;
@@ -130,6 +131,7 @@ cameraButton.addEventListener('click', async () => {
     }
     const reader = new ZXingBrowser.BrowserMultiFormatReader();
     video.hidden = false;
+    document.body.classList.add('camera-open');
     cameraLabel.textContent = 'กำลังสแกน';
     scanStatus.textContent = '';
     session.controls = await reader.decodeFromStream(session.stream, video, (result, error, controls) => {
