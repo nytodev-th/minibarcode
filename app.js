@@ -195,7 +195,7 @@ function readPhoto(image) {
   // DecodeHintType.TRY_HARDER in the bundled ZXing version.
   const reader = new ZXingBrowser.BrowserMultiFormatReader(new Map([[3, true]]));
 
-  function attempt(x, y, sourceWidth, sourceHeight, size, { rotate = false, enhance = false } = {}) {
+  function attempt(x, y, sourceWidth, sourceHeight, size, { rotate = false, enhance = false, darkBars = false } = {}) {
     const scale = Math.min(1, size / Math.max(sourceWidth, sourceHeight));
     const scaledWidth = Math.max(1, Math.round(sourceWidth * scale));
     const scaledHeight = Math.max(1, Math.round(sourceHeight * scale));
@@ -207,6 +207,16 @@ function readPhoto(image) {
     if (rotate) context.setTransform(0, 1, -1, 0, scaledHeight, 0);
     context.drawImage(image, x, y, sourceWidth, sourceHeight, 0, 0, scaledWidth, scaledHeight);
     if (enhance && !enhancePhoto(context, surface.width, surface.height)) return null;
+    if (darkBars) {
+      // Keep near-black ink while removing saturated backgrounds around a label.
+      const pixels = context.getImageData(0, 0, surface.width, surface.height);
+      const { data } = pixels;
+      for (let i = 0; i < data.length; i += 4) {
+        const gray = Math.max(data[i], data[i + 1], data[i + 2]) < 90 ? 0 : 255;
+        data[i] = data[i + 1] = data[i + 2] = gray;
+      }
+      context.putImageData(pixels, 0, 0);
+    }
     try {
       return reader.decodeFromCanvas(surface);
     } catch (error) {
@@ -223,6 +233,7 @@ function readPhoto(image) {
       || (Math.max(width, height) > 480 && attempt(...full, 480))
       || (Math.max(width, height) > 320 && attempt(...full, 320))
       || (Math.max(width, height) > 1280 && attempt(...full, 2560))
+      || attempt(...full, 2560, { darkBars: true })
       || attempt(...full, 2560, { rotate: true })
       || attempt(...center, 2560)
       || attempt(...center, 2048, { enhance: true })
