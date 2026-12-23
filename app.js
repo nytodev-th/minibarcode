@@ -2,8 +2,90 @@
 
 const byId = id => document.getElementById(id);
 const tabs = Array.from(document.querySelectorAll('[role=tab]'));
-const segments = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('th') : null;
-const count = value => (segments ? Array.from(segments.segment(value)).length : Array.from(value).length) + ' ตัวอักษร';
+const language = byId('language');
+const languageError = byId('language-error');
+const dictionaries = new Map();
+const messageValues = new WeakMap();
+let locale = 'th';
+let messages = {};
+let segments;
+let numberFormat;
+let historyDate;
+
+function translate(key, values = {}) {
+  const message = messages[key] ?? dictionaries.get('th')?.[key] ?? key;
+  return message.replace(/\{(\w+)\}/g, (token, name) => values[name] ?? token);
+}
+
+function renderMessage(element) {
+  const key = element.dataset.message;
+  const values = messageValues.get(element);
+  if (key === 'characterCount') {
+    const count = segments ? Array.from(segments.segment(values.text)).length : Array.from(values.text).length;
+    element.textContent = translate(count === 1 ? 'characterCountOne' : key, { count: numberFormat.format(count) });
+  } else {
+    element.textContent = translate(key, values?.hint ? { hint: translate(values.hint) } : values);
+  }
+}
+
+function setMessage(element, key, values) {
+  if (!key) {
+    delete element.dataset.message;
+    messageValues.delete(element);
+    element.textContent = '';
+    return;
+  }
+  element.dataset.message = key;
+  messageValues.set(element, values);
+  renderMessage(element);
+}
+
+function localize(root) {
+  root.querySelectorAll('[data-message]').forEach(renderMessage);
+  for (const attribute of ['aria-label', 'alt', 'placeholder']) {
+    const marker = 'data-label-' + attribute;
+    root.querySelectorAll('[' + marker + ']').forEach(element => {
+      element.setAttribute(attribute, translate(element.getAttribute(marker)));
+    });
+  }
+}
+
+async function loadDictionary(code) {
+  if (!dictionaries.has(code)) {
+    const response = await fetch('locales/' + code + '.json');
+    if (!response.ok) throw new Error('Could not load locale ' + code);
+    dictionaries.set(code, await response.json());
+  }
+  return dictionaries.get(code);
+}
+
+async function changeLanguage(code) {
+  language.disabled = true;
+  languageError.hidden = true;
+  try {
+    const dictionary = await loadDictionary(code);
+    locale = code;
+    messages = dictionary;
+    document.documentElement.lang = code;
+    language.value = code;
+    segments = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(code) : null;
+    numberFormat = new Intl.NumberFormat(code);
+    historyDate = new Intl.DateTimeFormat(code, { dateStyle: 'medium', timeStyle: 'short' });
+    localize(document);
+    historyList.querySelectorAll('time').forEach(element => {
+      element.textContent = historyDate.format(new Date(element.dateTime));
+    });
+    document.querySelector('.shell').hidden = false;
+    return true;
+  } catch {
+    language.value = locale;
+    languageError.hidden = false;
+    return false;
+  } finally {
+    language.disabled = false;
+  }
+}
+
 
 function activate(tab) {
   if (tab.id !== 'tab-scan') stopCamera();
@@ -39,29 +121,32 @@ const barcodeFormats = [
 
 function showResult(target, result, source) {
   const value = result.getText();
-  const format = barcodeFormats[result.getBarcodeFormat()] ?? 'บาร์โค้ด';
+  const format = barcodeFormats[result.getBarcodeFormat()] ?? 'barcode';
   target.replaceChildren(byId('result-template').content.cloneNode(true));
-  target.querySelector('.count').textContent = count(value);
+  localize(target);
+  setMessage(target.querySelector('.count'), 'characterCount', { text: value });
   target.querySelector('.result').textContent = value;
-  target.querySelector('.meta').textContent = format;
+  const meta = target.querySelector('.meta');
+  if (format === 'barcode') setMessage(meta, 'barcode');
+  else meta.textContent = format;
   target.querySelector('.copy').addEventListener('click', async () => {
     const status = target.querySelector('.status');
     try {
       await navigator.clipboard.writeText(value);
-      status.textContent = 'คัดลอกแล้ว';
+      setMessage(status, 'copied');
     } catch {
       const selection = window.getSelection();
       const range = document.createRange();
       range.selectNodeContents(target.querySelector('.result'));
       selection.removeAllRanges();
       selection.addRange(range);
-      status.textContent = 'เลือกข้อความแล้ว สามารถคัดลอกจากเมนูของเครื่องได้';
+      setMessage(status, 'copySelected');
     }
   });
   target.hidden = false;
   const saveStatus = target.querySelector('.history-save-status');
   saveHistory({ value, format, source, time: new Date().toISOString() }).catch(() => {
-    saveStatus.textContent = 'บันทึกลงประวัติไม่สำเร็จ';
+    setMessage(saveStatus, 'historySaveFailed');
   });
 }
 
@@ -71,9 +156,22 @@ const historyExport = byId('history-export');
 const historyClear = byId('history-clear');
 const historySearch = byId('history-search');
 const historySource = byId('history-source');
-const createdSource = 'สร้างโค้ด';
+const createdSource = 'sourceCreated';
+const legacySources = new Map([
+  ['สร้างโค้ด', createdSource],
+  ['สแกนสด', 'sourceLive'],
+  ['ถ่ายจากกล้อง', 'sourceCapture'],
+  ['อ่านจากรูป', 'sourceImage']
+]);
+
+function sourceKey(source) {
+  return legacySources.get(source) ?? source;
+}
+
+function formatLabel(format) {
+  return format === 'barcode' || format === 'บาร์โค้ด' ? translate('barcode') : format;
+}
 const historyLimit = 1000;
-const historyDate = new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeStyle: 'short' });
 let historyDatabase;
 let historyEntries = [];
 
@@ -142,7 +240,7 @@ function matchingHistory() {
   const query = historySearch?.value.trim().toLowerCase() ?? '';
   const source = historySource?.value ?? 'all';
   return historyEntries.filter(entry => {
-    const entrySource = entry.source === createdSource ? 'created' : 'read';
+    const entrySource = sourceKey(entry.source) === createdSource ? 'created' : 'read';
     return (source === 'all' || source === entrySource) && entry.value.toLowerCase().includes(query);
   });
 }
@@ -159,11 +257,22 @@ function renderHistory() {
     result.textContent = entry.value;
     const details = document.createElement('div');
     details.className = 'meta';
-    details.textContent = [entry.format, entry.source, historyDate.format(new Date(entry.time))].join(' · ');
+    const formatName = document.createElement('span');
+    if (entry.format === 'barcode' || entry.format === 'บาร์โค้ด') {
+      setMessage(formatName, 'barcode');
+    } else {
+      formatName.textContent = entry.format;
+    }
+    const source = document.createElement('span');
+    setMessage(source, sourceKey(entry.source));
+    const time = document.createElement('time');
+    time.dateTime = entry.time;
+    time.textContent = historyDate.format(new Date(entry.time));
+    details.append(formatName, ' · ', source, ' · ', time);
     const reuse = document.createElement('button');
     reuse.type = 'button';
     reuse.className = 'secondary';
-    reuse.textContent = 'ใช้สร้างใหม่';
+    setMessage(reuse, 'reuse');
     reuse.addEventListener('click', () => {
       value.value = entry.value;
       format.value = Object.keys(createFormats).find(key => createFormats[key].title === entry.format) ?? 'qr';
@@ -176,9 +285,9 @@ function renderHistory() {
   }
   historyList.replaceChildren(items);
   if (!historyEntries.length) {
-    historyStatus.textContent = 'ยังไม่มีประวัติ';
+    setMessage(historyStatus, 'historyEmpty');
   } else {
-    historyStatus.textContent = matches.length ? '' : 'ไม่พบประวัติที่ตรงกับการค้นหา';
+    setMessage(historyStatus, matches.length ? '' : 'historyNoMatch');
   }
 }
 
@@ -192,7 +301,7 @@ async function refreshHistory() {
     historyList.replaceChildren();
     historyExport.disabled = true;
     historyClear?.toggleAttribute('disabled', true);
-    historyStatus.textContent = 'เปิดประวัติในเบราว์เซอร์นี้ไม่สำเร็จ';
+    setMessage(historyStatus, 'historyOpenFailed');
   }
 }
 
@@ -200,13 +309,13 @@ historySearch?.addEventListener('input', renderHistory);
 historySource?.addEventListener('change', renderHistory);
 
 historyClear?.addEventListener('click', async () => {
-  if (!window.confirm('ล้างประวัติทั้งหมดบนอุปกรณ์นี้หรือไม่?')) return;
+  if (!window.confirm(translate('historyClearConfirm'))) return;
   historyClear.disabled = true;
   try {
     await updateHistory(store => store.clear());
   } catch {
     historyClear.disabled = false;
-    historyStatus.textContent = 'ล้างประวัติไม่สำเร็จ';
+    setMessage(historyStatus, 'historyClearFailed');
   }
 });
 
@@ -221,13 +330,13 @@ historyExport.addEventListener('click', () => {
   if (!matches.length) return;
   try {
     const rows = [
-      ['ข้อมูล', 'ประเภทโค้ด', 'แหล่งที่มา', 'เวลา (UTC)'],
-      ...matches.map(({ value, format, source, time }) => [value, format, source, time])
+      ['data', 'codeType', 'source', 'utcTime'].map(key => translate(key)),
+      ...matches.map(({ value, format, source, time }) => [value, formatLabel(format), translate(sourceKey(source)), time])
     ];
     const csv = rows.map(row => row.map(csvField).join(',')).join('\r\n');
     downloadBlob(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }), 'minibarcode-history.csv');
   } catch {
-    historyStatus.textContent = 'ส่งออกประวัติไม่สำเร็จ';
+    setMessage(historyStatus, 'historyExportFailed');
   }
 });
 
@@ -301,14 +410,14 @@ function scanVideo(session) {
           nextFullScan = now + 1000;
         }
         if (result) {
-          showResult(scanOutput, result, 'สแกนสด');
-          stopCamera('อ่านโค้ดสำเร็จ');
+          showResult(scanOutput, result, 'sourceLive');
+          stopCamera('scanSuccess');
           return;
         }
       }
       session.scanTimer = setTimeout(scan, 200);
     } catch {
-      stopCamera('อ่านภาพจากกล้องไม่สำเร็จ ลองเปิดกล้องอีกครั้ง');
+      stopCamera('cameraReadFailed');
     }
   }
 
@@ -323,18 +432,18 @@ function stopCamera(message = '') {
   video.srcObject = null;
   video.hidden = true;
   document.body.classList.remove('camera-open');
-  cameraLabel.textContent = 'กล้องปิดอยู่';
-  cameraButton.textContent = 'เปิดกล้อง';
+  setMessage(cameraLabel, 'cameraOff');
+  setMessage(cameraButton, 'openCamera');
   cameraButton.disabled = opening || readingCapture;
-  scanStatus.textContent = message;
+  setMessage(scanStatus, message);
 }
 
 function cameraError(error) {
   switch (error.name) {
-    case 'NotAllowedError': return 'เปิดกล้องไม่ได้ ตรวจสอบสิทธิ์การใช้กล้องในเบราว์เซอร์';
-    case 'NotFoundError': return 'ไม่พบกล้องในเครื่องนี้';
-    case 'NotReadableError': return 'เปิดกล้องไม่ได้ กล้องอาจถูกใช้งานอยู่';
-    default: return 'เปิดกล้องไม่สำเร็จ ลองเปิดกล้องอีกครั้ง';
+    case 'NotAllowedError': return 'cameraDenied';
+    case 'NotFoundError': return 'cameraMissing';
+    case 'NotReadableError': return 'cameraBusy';
+    default: return 'cameraFailed';
   }
 }
 
@@ -344,20 +453,20 @@ cameraButton.addEventListener('click', async () => {
     return;
   }
   if (!navigator.mediaDevices?.getUserMedia) {
-    scanStatus.textContent = 'เบราว์เซอร์นี้เปิดกล้องจากหน้านี้ไม่ได้ ลองเปิดเว็บผ่าน HTTPS';
+    setMessage(scanStatus, 'cameraUnavailable');
     return;
   }
   if (!window.ZXingBrowser) {
-    scanStatus.textContent = 'โหลดเครื่องมือสแกนไม่สำเร็จ ลองเปิดหน้าเว็บใหม่';
+    setMessage(scanStatus, 'scannerLoadFailed');
     return;
   }
 
   const session = {};
   camera = session;
   opening = true;
-  cameraButton.textContent = 'ปิดกล้อง';
+  setMessage(cameraButton, 'closeCamera');
   scanOutput.hidden = true;
-  scanStatus.textContent = 'กำลังเปิดกล้อง…';
+  setMessage(scanStatus, 'cameraOpening');
   try {
     session.stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
@@ -373,7 +482,7 @@ cameraButton.addEventListener('click', async () => {
     }
     for (const track of session.stream.getVideoTracks()) {
       track.addEventListener('ended', () => {
-        if (camera === session) stopCamera('การเชื่อมต่อกับกล้องสิ้นสุดแล้ว');
+        if (camera === session) stopCamera('cameraEnded');
       });
     }
     video.hidden = false;
@@ -381,8 +490,8 @@ cameraButton.addEventListener('click', async () => {
     video.srcObject = session.stream;
     await video.play();
     if (camera !== session) return;
-    cameraLabel.textContent = 'กำลังสแกน';
-    scanStatus.textContent = '';
+    setMessage(cameraLabel, 'scanning');
+    setMessage(scanStatus, '');
     scanVideo(session);
   } catch (error) {
     if (camera === session) stopCamera(cameraError(error));
@@ -396,7 +505,7 @@ captureButton.addEventListener('click', async () => {
   if (!camera || readingCapture) return;
   const { videoWidth: width, videoHeight: height } = video;
   if (!width || !height || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-    cameraLabel.textContent = 'รอภาพจากกล้องสักครู่';
+    setMessage(cameraLabel, 'cameraWaiting');
     return;
   }
 
@@ -407,15 +516,15 @@ captureButton.addEventListener('click', async () => {
     frame.width = width;
     frame.height = height;
     frame.getContext('2d').drawImage(video, 0, 0);
-    stopCamera('กำลังอ่านรูปที่ถ่าย…');
+    stopCamera('captureReading');
     await afterPreviewPaint();
     const result = readPhoto(frame, area);
-    if (result) showResult(scanOutput, result, 'ถ่ายจากกล้อง');
-    scanStatus.textContent = result
-      ? 'อ่านโค้ดจากรูปที่ถ่ายสำเร็จ'
-      : 'อ่านโค้ดจากรูปที่ถ่ายไม่ได้ ลองถ่ายให้เห็นโค้ดและขอบครบ';
+    if (result) showResult(scanOutput, result, 'sourceCapture');
+    setMessage(scanStatus, result
+      ? 'captureSuccess'
+      : 'captureNoCode');
   } catch {
-    stopCamera('ประมวลผลรูปที่ถ่ายไม่สำเร็จ ลองเปิดกล้องอีกครั้ง');
+    stopCamera('captureFailed');
   } finally {
     frame.width = frame.height = 1;
     readingCapture = false;
@@ -532,18 +641,20 @@ file.addEventListener('change', async () => {
   const image = file.files[0];
   if (!image) return;
   file.value = '';
-  byId('filename').textContent = image.name;
+  const filename = byId('filename');
+  setMessage(filename, '');
+  filename.textContent = image.name;
   readOutput.hidden = true;
   photoPreview.hidden = true;
   photoPreview.removeAttribute('src');
   if (photoUrl) URL.revokeObjectURL(photoUrl);
   photoUrl = undefined;
   if (!window.ZXingBrowser) {
-    readStatus.textContent = 'โหลดเครื่องมืออ่านรูปไม่สำเร็จ ลองเปิดหน้าเว็บใหม่';
+    setMessage(readStatus, 'readerLoadFailed');
     return;
   }
   pick.disabled = true;
-  readStatus.textContent = 'กำลังอ่านรูป…';
+  setMessage(readStatus, 'imageReading');
   photoUrl = URL.createObjectURL(image);
   try {
     photoPreview.src = photoUrl;
@@ -552,12 +663,12 @@ file.addEventListener('change', async () => {
     // Let the preview paint before reading the image on the main thread.
     await afterPreviewPaint();
     const result = readPhoto(photoPreview);
-    if (result) showResult(readOutput, result, 'อ่านจากรูป');
-    readStatus.textContent = result ? '' : 'อ่านโค้ดจากรูปนี้ไม่ได้ ลองถ่ายให้โค้ดคมชัด เห็นครบทั้งโค้ดและขอบ และเลี่ยงแสงสะท้อน';
+    if (result) showResult(readOutput, result, 'sourceImage');
+    setMessage(readStatus, result ? '' : 'imageNoCode');
   } catch {
-    readStatus.textContent = photoPreview.hidden
-      ? 'เปิดรูปนี้ไม่ได้ ลองเลือกรูป JPG หรือ PNG'
-      : 'ประมวลผลรูปไม่สำเร็จ ลองเลือกรูปอีกครั้ง';
+    setMessage(readStatus, photoPreview.hidden
+      ? 'imageOpenFailed'
+      : 'imageProcessFailed');
   } finally {
     pick.disabled = false;
   }
@@ -575,23 +686,23 @@ const createFormats = {
     bcid: 'code128',
     title: 'Code 128',
     invalid: /[^\x20-\x7e]/,
-    hint: 'Code 128 รองรับอักขระ ASCII ที่พิมพ์ได้'
+    hint: 'hint128'
   },
   code39: {
     bcid: 'code39',
     title: 'Code 39',
     invalid: /[^A-Z0-9 .$\/+%\-]/,
-    hint: 'Code 39 รองรับ A–Z ตัวพิมพ์ใหญ่, 0–9, ช่องว่าง และสัญลักษณ์ - . $ / + %'
+    hint: 'hint39'
   }
 };
 
 function refreshInput() {
-  byId('length').textContent = count(value.value);
+  setMessage(byId('length'), 'characterCount', { text: value.value });
   const { hint } = createFormats[format.value];
-  formatHint.textContent = hint ?? '';
+  setMessage(formatHint, hint);
   formatHint.hidden = !hint;
   created.hidden = true;
-  createStatus.textContent = '';
+  setMessage(createStatus, '');
 }
 value.addEventListener('input', refreshInput);
 format.addEventListener('change', refreshInput);
@@ -602,11 +713,11 @@ byId('creator').addEventListener('submit', event => {
   const input = value.value;
   created.hidden = true;
   if (invalid?.test(input)) {
-    createStatus.textContent = hint + ' ใช้ QR Code สำหรับภาษาไทยหรือหลายบรรทัด';
+    setMessage(createStatus, 'invalidData', { hint });
     return;
   }
   if (!window.bwipjs) {
-    createStatus.textContent = 'โหลดเครื่องมือสร้างโค้ดไม่สำเร็จ ลองเปิดหน้าเว็บใหม่';
+    setMessage(createStatus, 'creatorLoadFailed');
     return;
   }
   try {
@@ -620,24 +731,47 @@ byId('creator').addEventListener('submit', event => {
       ...(qr ? {} : { height: 18 })
     });
     byId('preview-title').textContent = title;
-    byId('preview-length').textContent = count(input);
-    createStatus.textContent = '';
+    setMessage(byId('preview-length'), 'characterCount', { text: input });
+    setMessage(createStatus, '');
     created.hidden = false;
     saveHistory({ value: input, format: title, source: createdSource, time: new Date().toISOString() }).catch(() => {
-      createStatus.textContent = 'บันทึกลงประวัติไม่สำเร็จ';
+      setMessage(createStatus, 'historySaveFailed');
     });
   } catch {
-    createStatus.textContent = 'สร้างโค้ดไม่ได้ ลองลดความยาวของข้อมูล';
+    setMessage(createStatus, 'createFailed');
   }
 });
 
 byId('download').addEventListener('click', () => {
   canvas.toBlob(blob => {
     if (!blob) {
-      createStatus.textContent = 'บันทึกรูปไม่สำเร็จ';
+      setMessage(createStatus, 'downloadFailed');
       return;
     }
     downloadBlob(blob, 'minibarcode.png');
   }, 'image/png');
 });
-refreshInput();
+language.addEventListener('change', async () => {
+  if (await changeLanguage(language.value)) {
+    try {
+      localStorage.setItem('minibarcode-language', locale);
+    } catch {
+      // The language still applies for this session.
+    }
+  }
+});
+
+async function initializeLanguage() {
+  let preferred = 'th';
+  try {
+    const saved = localStorage.getItem('minibarcode-language');
+    if (Array.from(language.options).some(option => option.value === saved)) preferred = saved;
+  } catch {
+    // Storage may be unavailable in this browser.
+  }
+  if (await changeLanguage(preferred) || (preferred !== 'th' && await changeLanguage('th'))) {
+    refreshInput();
+  }
+}
+
+initializeLanguage();

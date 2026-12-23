@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
-<title>MiniBarcode · เครื่องมือ QR และบาร์โค้ด</title>
+<title data-message="title">MiniBarcode</title>
 <style>
 :root{color-scheme:light;--ink:#132c27;--muted:#526962;--line:#dce7e1;--green:#14664e;--mint:#dff5e9;--white:#fff}
 *{box-sizing:border-box}
@@ -20,6 +20,7 @@ button,textarea,select{font:inherit}button{cursor:pointer}
 .brand{display:flex;align-items:center;gap:9px;margin-bottom:14px}
 .mark{display:grid;place-items:center;width:32px;height:32px;background:#133b31;color:#a5f0cc;border-radius:9px;font-size:18px}
 .brand strong{display:block;font-size:14px;line-height:1.3}
+.brand select{width:auto;max-width:44%;margin:0 0 0 auto;padding:5px 7px;min-height:44px}
 .brand small{color:var(--muted);font-size:11px}
 nav{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;border:1px solid var(--line);border-radius:16px;padding:4px;background:#edf3ef}
 nav button{min-height:46px;border:0;border-radius:11px;background:transparent;color:var(--muted);font-weight:700;padding:4px}
@@ -79,64 +80,65 @@ textarea{resize:vertical;min-height:80px;font-size:18px}
 </style>
 </head>
 <body>
-<main class="shell">
-<header class="brand"><img class="mark" src="icons/icon-192.png" alt="" width="32" height="32"><div><strong>MiniBarcode</strong><small>เครื่องมือ QR และบาร์โค้ด</small></div></header>
-<nav role="tablist" aria-label="เมนูเครื่องมือ">
-<button type="button" role="tab" id="tab-scan" aria-controls="scan" aria-selected="true">สแกน</button>
-<button type="button" role="tab" id="tab-read" aria-controls="read" aria-selected="false" tabindex="-1">อ่านรูป</button>
-<button type="button" role="tab" id="tab-create" aria-controls="create" aria-selected="false" tabindex="-1">สร้างโค้ด</button>
-<button type="button" role="tab" id="tab-history" aria-controls="history" aria-selected="false" tabindex="-1">ประวัติ</button>
+<p id="language-error" role="status" hidden>โหลดภาษาไม่สำเร็จ / Could not load language / 言語を読み込めませんでした</p>
+<main class="shell" hidden>
+<header class="brand"><img class="mark" src="icons/icon-192.png" alt="" width="32" height="32"><div><strong>MiniBarcode</strong><small data-message="tagline"></small></div><select id="language" data-label-aria-label="language" disabled><option value="th" lang="th">ไทย</option><option value="en" lang="en">English</option><option value="ja" lang="ja">日本語</option></select></header>
+<nav role="tablist" data-label-aria-label="tools">
+<button type="button" role="tab" id="tab-scan" aria-controls="scan" aria-selected="true" data-message="scanTab"></button>
+<button type="button" role="tab" id="tab-read" aria-controls="read" aria-selected="false" tabindex="-1" data-message="readTab"></button>
+<button type="button" role="tab" id="tab-create" aria-controls="create" aria-selected="false" tabindex="-1" data-message="createTab"></button>
+<button type="button" role="tab" id="tab-history" aria-controls="history" aria-selected="false" tabindex="-1" data-message="historyTab"></button>
 </nav>
 <section id="scan" role="tabpanel" aria-labelledby="tab-scan">
-<h1>สแกนด้วยกล้อง</h1>
-<p class="intro">วาง QR Code หรือบาร์โค้ดให้อยู่ในกรอบ</p>
-<div class="camera"><video id="video" autoplay muted playsinline hidden></video><div class="frame" aria-hidden="true"><i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i></div><small id="camera-label">กล้องปิดอยู่</small></div>
+<h1 data-message="scanTitle"></h1>
+<p class="intro" data-message="scanIntro"></p>
+<div class="camera"><video id="video" autoplay muted playsinline hidden></video><div class="frame" aria-hidden="true"><i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i></div><small id="camera-label" data-message="cameraOff"></small></div>
 <div class="camera-actions">
-<button class="primary full" id="camera-button" type="button">เปิดกล้อง</button>
-<button class="primary capture-button" id="capture-button" type="button">ถ่ายรูป</button>
+<button class="primary full" id="camera-button" type="button" data-message="openCamera"></button>
+<button class="primary capture-button" id="capture-button" type="button" data-message="capture"></button>
 </div>
 <div id="scan-status" class="status" role="status"></div>
 <div class="card output" aria-live="polite" hidden></div>
 </section>
 <section id="read" role="tabpanel" aria-labelledby="tab-read" hidden>
-<h1>อ่านโค้ดจากรูป</h1>
-<p class="intro">เลือกรูปที่มี QR Code หรือบาร์โค้ดจากเครื่อง</p>
+<h1 data-message="readTitle"></h1>
+<p class="intro" data-message="readIntro"></p>
 <div class="upload">
 <div class="upload-icon" aria-hidden="true">▧</div>
-<button type="button" class="secondary" id="pick">เลือกรูป</button>
+<button type="button" class="secondary" id="pick" data-message="pickImage"></button>
 <input id="file" type="file" accept="image/*" hidden>
-<span id="filename" role="status">ยังไม่ได้เลือกรูป</span>
+<span id="filename" role="status" data-message="noImage"></span>
 </div>
 <div id="read-status" class="status" role="status"></div>
 <div class="card output" aria-live="polite" hidden></div>
-<img id="photo-preview" class="photo-preview" alt="รูปที่เลือกสำหรับอ่านโค้ด" hidden>
+<img id="photo-preview" class="photo-preview" data-label-alt="photoAlt" hidden>
 </section>
 <section id="create" role="tabpanel" aria-labelledby="tab-create" hidden>
-<h1>สร้าง QR / บาร์โค้ด</h1>
-<p class="intro">กรอกข้อมูลแล้วเลือกรูปแบบที่ต้องการ</p>
+<h1 data-message="createTitle"></h1>
+<p class="intro" data-message="createIntro"></p>
 <form class="card form" id="creator">
-<div class="row"><label for="value">ข้อมูล</label><output class="count" id="length" for="value">0 ตัวอักษร</output></div>
-<textarea id="value" placeholder="พิมพ์หรือวางข้อมูล" required></textarea>
-<label for="format">รูปแบบโค้ด</label>
-<select id="format"><option value="qr">QR Code</option><option value="bar">บาร์โค้ด · Code 128</option><option value="code39">บาร์โค้ด · Code 39</option></select>
-<div class="meta" id="format-hint" hidden></div><button class="primary full" type="submit">สร้างโค้ด</button>
+<div class="row"><label for="value" data-message="data"></label><output class="count" id="length" for="value"></output></div>
+<textarea id="value" data-label-placeholder="dataPlaceholder" required></textarea>
+<label for="format" data-message="format"></label>
+<select id="format"><option value="qr">QR Code</option><option value="bar" data-message="barcode128"></option><option value="code39" data-message="barcode39"></option></select>
+<div class="meta" id="format-hint" hidden></div><button class="primary full" type="submit" data-message="create"></button>
 </form>
 <div class="status" id="create-status" role="status"></div><div class="card" id="created" aria-live="polite" hidden>
 <div class="row"><h2 id="preview-title">QR Code</h2><span class="count" id="preview-length"></span></div>
-<div class="preview"><canvas id="code" role="img" aria-label="โค้ดที่สร้าง"></canvas></div>
-<button type="button" class="secondary full" id="download">บันทึกรูป PNG</button>
+<div class="preview"><canvas id="code" role="img" data-label-aria-label="createdCode"></canvas></div>
+<button type="button" class="secondary full" id="download" data-message="download"></button>
 </div>
 </section>
 <section id="history" role="tabpanel" aria-labelledby="tab-history" hidden>
-<h1>ประวัติโค้ด</h1>
-<p class="intro">เก็บข้อมูลที่อ่านและสร้างล่าสุดรวม 1,000 รายการในเบราว์เซอร์บนอุปกรณ์นี้</p>
+<h1 data-message="historyTitle"></h1>
+<p class="intro" data-message="historyIntro"></p>
 <div class="history-filters">
-<label for="history-search">ค้นหาค่าโค้ด<input id="history-search" type="search" autocapitalize="off" spellcheck="false" placeholder="พิมพ์ค่าที่ต้องการค้นหา"></label>
-<label for="history-source">แหล่งที่มา<select id="history-source"><option value="all">ทั้งหมด</option><option value="read">อ่าน</option><option value="created">สร้าง</option></select></label>
+<label for="history-search"><span data-message="search"></span><input id="history-search" type="search" autocapitalize="off" spellcheck="false" data-label-placeholder="searchPlaceholder"></label>
+<label for="history-source"><span data-message="source"></span><select id="history-source"><option value="all" data-message="all"></option><option value="read" data-message="read"></option><option value="created" data-message="created"></option></select></label>
 </div>
 <div class="row">
-<button type="button" class="secondary" id="history-export" disabled>ส่งออก CSV</button>
-<button type="button" class="secondary" id="history-clear" disabled>ล้างประวัติ</button>
+<button type="button" class="secondary" id="history-export" disabled data-message="export"></button>
+<button type="button" class="secondary" id="history-clear" disabled data-message="clear"></button>
 </div>
 <div id="history-status" class="status" role="status"></div>
 <ul id="history-list" class="history-list"></ul>
@@ -144,14 +146,14 @@ textarea{resize:vertical;min-height:80px;font-size:18px}
 
 </main>
 <template id="result-template">
-<div class="row"><h2>ข้อมูลที่อ่านได้</h2><span class="count"></span></div>
+<div class="row"><h2 data-message="result"></h2><span class="count"></span></div>
 <div class="result"></div>
-<div class="row"><span class="meta"></span><button class="secondary copy" type="button">คัดลอก</button></div>
+<div class="row"><span class="meta"></span><button class="secondary copy" type="button" data-message="copy"></button></div>
 <div class="status" role="status"></div>
 <div class="status history-save-status" role="status"></div>
 </template>
 <script src="vendor/zxing-browser.min.js"></script>
 <script src="vendor/bwip-js.min.js"></script>
-<script src="app.js?v=history-csv"></script>
+<script src="app.js?v=locales"></script>
 </body>
 </html>
